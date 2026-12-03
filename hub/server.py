@@ -40,6 +40,13 @@ import feeds  # chart-source plugins (hub/feeds/)
 
 HTTP_PORT = int(os.environ.get("HUB_HTTP_PORT", "8770"))
 WS_PORT = int(os.environ.get("HUB_WS_PORT", "8765"))
+# LAN access is opt-in: set HOST_IP (this PC's LAN address) to listen on all interfaces so phones and
+# other computers on the same network can reach the hub. Empty = localhost only (the safe default).
+HOST_IP = os.environ.get("HOST_IP", "").strip()
+BIND_HOST = "0.0.0.0" if HOST_IP else "127.0.0.1"
+ORIGINS = {f"http://localhost:{HTTP_PORT}", f"http://127.0.0.1:{HTTP_PORT}"}
+if HOST_IP:
+    ORIGINS.add(f"http://{HOST_IP}:{HTTP_PORT}")
 LOCAL_MT5 = os.environ.get("LOCAL_MT5", "0") == "1"
 MT5_TERMINAL_PATH = os.environ.get("MT5_TERMINAL_PATH", r"C:\Program Files\MetaTrader 5\terminal64.exe")
 REMOTE_SSH_HOST = os.environ.get("REMOTE_MT5_SSH_HOST", "").strip()   # an alias from your ~/.ssh/config; empty = off
@@ -1247,7 +1254,7 @@ class LabHandler(SimpleHTTPRequestHandler):
         if not self.path.startswith(allowed):
             return self._json({"error": "not found"}, 404)
         origin = self.headers.get("Origin", "")
-        if origin and origin not in (f"http://localhost:{HTTP_PORT}", f"http://127.0.0.1:{HTTP_PORT}"):
+        if origin and origin not in ORIGINS:
             return self._json({"error": "forbidden origin"}, 403)
         if "application/json" not in self.headers.get("Content-Type", ""):
             return self._json({"error": "JSON only"}, 415)
@@ -1259,6 +1266,8 @@ class LabHandler(SimpleHTTPRequestHandler):
             code, obj = layouts_store.handle_post(self.path, body)
             return self._json(obj, code)
         if self.path.startswith("/api/restart"):
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self._json({"ok": False, "error": "only this computer can restart the remote bridge"}, 403)
             if not restart_state["running"]:
                 restart_state["running"] = True  # set here so a double click cannot start two restarts
                 threading.Thread(target=arm_restart, daemon=True).start()
@@ -1313,15 +1322,16 @@ class HubHTTPServer(ThreadingHTTPServer):
 
 def run_http():
     h = functools.partial(LabHandler, directory=HERE)
-    HubHTTPServer(("127.0.0.1", HTTP_PORT), h).serve_forever()
+    HubHTTPServer((BIND_HOST, HTTP_PORT), h).serve_forever()
 
 def ports_free_or_exit():
     """Before anything starts: both ports must be free. TradeX already running -> say where; another program -> say how to change."""
     import socket
     for port, what in ((HTTP_PORT, "HUB_HTTP_PORT"), (WS_PORT, "HUB_WS_PORT")):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a just-stopped hub leaves TIME_WAIT sockets
         try:
-            s.bind(("127.0.0.1", port))
+            s.bind((BIND_HOST, port))
         except OSError:
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{HTTP_PORT}/api/restart", timeout=3)
@@ -1350,8 +1360,16 @@ async def main():
     feedlog.start(FEED_HEALTH, ARM_PORT if REMOTE_ON else None, feed_status)
     if PRIV and hasattr(PRIV, "start"):
         PRIV.start(globals())
+    if HOST_IP:
+        print(
+            f"WARNING: HOST_IP={HOST_IP} is set — listening on 0.0.0.0:{HTTP_PORT} and ws://0.0.0.0:{WS_PORT}. "
+            "TradeX has no authentication; anyone on your LAN can view charts and feeds. "
+            "Never expose these ports to the internet.",
+            flush=True,
+        )
+        print(f"TradeX (LAN): open http://{HOST_IP}:{HTTP_PORT}/hub.html", flush=True)
     print(f"TradeX: open http://localhost:{HTTP_PORT}/  (data on ws://localhost:{WS_PORT})", flush=True)
-    async with websockets.serve(handler, "127.0.0.1", WS_PORT, max_size=None):
+    async with websockets.serve(handler, BIND_HOST, WS_PORT, max_size=None):
         await asyncio.Future()
 
 if __name__ == "__main__":

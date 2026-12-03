@@ -125,6 +125,16 @@ and set `LOCAL_MT5=1` in `.env`. A "Local MT5" feed appears.
 install, run and check steps for every setup (free feeds, local MT5, VPS MT5), the expected outputs, and the
 security rules. Point your agent at it: *"Read AGENTS.md and set this up for me."*
 
+## LAN access (optional)
+
+By default the hub binds to `127.0.0.1` (this computer only). To view charts from a phone or another device on your
+home/office network, set `HOST_IP=<this PC's LAN IP>` (for example `192.168.1.20`) in `.env` and restart the hub.
+
+> **Warning:** TradeX has **no login or authentication**. Setting `HOST_IP` binds the HTTP and WebSocket servers to
+> `0.0.0.0` (all network interfaces), which exposes the hub and all live/cached market feeds to anyone on your network.
+> Only enable `HOST_IP` on a trusted private LAN (credential-changing and restart POST routes remain restricted to
+> `127.0.0.1`/`::1`), and **never** port-forward or expose ports `8770` or `8765` to the internet.
+
 ## Project layout
 
 ```
