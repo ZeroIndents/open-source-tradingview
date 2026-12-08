@@ -1135,8 +1135,10 @@ class LabHandler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/feeds/"):     # a plugin's own routes, e.g. /api/feeds/angel/status
             parts = urlparse(self.path).path.split("/")
             pid, action = (parts[3] if len(parts) > 3 else ""), (parts[4] if len(parts) > 4 else "status")
+            if action not in ("", "status"):
+                return self._json({"error": "use POST to change feed login"}, 405)
             try:
-                return self._json(feeds.plugin_api(pid, action or "status", {}), 200)
+                return self._json(feeds.plugin_api(pid, "status", {}), 200)
             except KeyError:
                 return self._json({"ok": False, "error": f"no such source: {pid}"}, 404)
             except Exception as e:
