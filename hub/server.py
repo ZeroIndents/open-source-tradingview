@@ -1141,6 +1141,18 @@ class LabHandler(SimpleHTTPRequestHandler):
                 return self._json({"ok": False, "error": f"no such source: {pid}"}, 404)
             except Exception as e:
                 return self._json({"ok": False, "error": f"{e.__class__.__name__}: {e}"}, 502)
+        if self.path.startswith("/api/backtest/"):   # options backtest jobs (hub/backtest.py, research only)
+            parts = urlparse(self.path).path.split("/")
+            action = parts[3] if len(parts) > 3 and parts[3] else "defaults"
+            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+            try:
+                import backtest
+                return self._json(backtest.api(action, {"id": q.get("id", ""),
+                                                        "result": q.get("result", "") in ("1", "true", "yes")}), 200)
+            except KeyError:
+                return self._json({"ok": False, "error": f"no such backtest route: {action}"}, 404)
+            except Exception as e:
+                return self._json({"ok": False, "error": f"{e.__class__.__name__}: {e}"}, 502)
         if PRIV and getattr(PRIV, "handle_get", None) and PRIV.handle_get(self):   # personal routes (private/)
             return
         if self.path.startswith("/api/restart"):
@@ -1253,7 +1265,7 @@ class LabHandler(SimpleHTTPRequestHandler):
         """Only /api/restart (Restart button), /api/layouts/* (saved layouts), /api/feeds/* (source logins,
         this computer only) and the private extension's routes. Same-origin JSON only, so another web page
         open in the browser cannot act through this local server."""
-        allowed = ("/api/restart", "/api/layouts/", "/api/feeds/") + (tuple(PRIV.post_prefixes()) if PRIV and hasattr(PRIV, "post_prefixes") else ())
+        allowed = ("/api/restart", "/api/layouts/", "/api/feeds/", "/api/backtest/") + (tuple(PRIV.post_prefixes()) if PRIV and hasattr(PRIV, "post_prefixes") else ())
         if not self.path.startswith(allowed):
             return self._json({"error": "not found"}, 404)
         origin = self.headers.get("Origin", "")
@@ -1287,6 +1299,22 @@ class LabHandler(SimpleHTTPRequestHandler):
                 return self._json({"ok": False, "error": f"no such source: {pid}"}, 404)
             except Exception as e:
                 return self._json({"ok": False, "error": str(e)}, 400)
+        if self.path.startswith("/api/backtest/"):   # start a run (the job runs in a background thread)
+            from urllib.parse import urlparse
+            action = urlparse(self.path).path.split("/")[3]
+            try:
+                payload = json.loads(body or b"{}")
+            except ValueError:
+                return self._json({"ok": False, "error": "invalid JSON"}, 400)
+            if not isinstance(payload, dict):
+                return self._json({"ok": False, "error": "JSON object expected"}, 400)
+            try:
+                import backtest
+                return self._json(backtest.api(action, payload), 200)
+            except KeyError:
+                return self._json({"ok": False, "error": f"no such backtest route: {action}"}, 404)
+            except Exception as e:
+                return self._json({"ok": False, "error": f"{e.__class__.__name__}: {e}"}, 400)
         if self.path.startswith("/api/restart"):
             if not restart_state["running"]:
                 restart_state["running"] = True  # set here so a double click cannot start two restarts
